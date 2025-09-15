@@ -9,7 +9,6 @@ python-dotenv
 
 # Database
 pymongo
-gridfs
 
 # Authentication & Security
 pyjwt
