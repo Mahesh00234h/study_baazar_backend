@@ -63,7 +63,7 @@ config(
 )
 
 # MongoDB Configuration
-mongo_uri = os.getenv("MONGO_URI", "mongodb://localhost:27017/study_baazar_new")
+mongo_uri = os.getenv("MONGO_URI")
 client = MongoClient(mongo_uri)
 try:
     client.admin.command('ping')
@@ -1921,3 +1921,4 @@ def get_orderpage():
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=False)
+
