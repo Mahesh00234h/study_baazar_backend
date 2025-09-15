@@ -27,7 +27,8 @@ import bcrypt
 load_dotenv()
 
 # Configure logging
-logging.basicConfig(level=logging.DEBUG)
+logging.basicConfig(level=logging.INFO)
+
 logger = logging.getLogger("StudyBaazarApp")
 
 # Initialize Flask app
@@ -1921,6 +1922,7 @@ def get_orderpage():
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=False)
+
 
 
 
