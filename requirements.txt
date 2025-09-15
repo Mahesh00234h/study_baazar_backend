@@ -1,0 +1,23 @@
+# Web Framework
+flask
+flask-cors
+flask-mail
+gunicorn
+
+# Environment Variables
+python-dotenv
+
+# Database
+pymongo
+gridfs
+
+# Authentication & Security
+pyjwt
+bcrypt
+
+# File Handling & Uploads
+cloudinary
+werkzeug
+
+# Utilities
+requests
