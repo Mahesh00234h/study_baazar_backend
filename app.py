@@ -36,7 +36,7 @@ app = Flask(__name__)
 # Enable CORS for specific origins (include your frontend ports)
 CORS(
     app,
-    origins=['http://10.142.254.66:8080', 'http://localhost:8080'],  # Include localhost for dev if needed
+    origins=['http://10.142.254.66:8080', 'https://study-baazar.vercel.app'],  # Include localhost for dev if needed
     methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Content-Type', 'Authorization'],
     supports_credentials=True,
@@ -1921,4 +1921,5 @@ def get_orderpage():
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000, debug=False)
+
 
