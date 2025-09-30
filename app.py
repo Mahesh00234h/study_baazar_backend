@@ -1,5 +1,5 @@
 
-mport os
+import os
 import random
 import string
 import logging
@@ -1874,6 +1874,7 @@ if __name__ == '__main__':
     import os
     port = int(os.environ.get("PORT", 10000))  # ✅ pick PORT from env if available
     app.run(host='0.0.0.0', port=port, debug=False)
+
 
 
 
