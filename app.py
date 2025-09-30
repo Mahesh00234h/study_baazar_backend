@@ -1,5 +1,5 @@
 
-import os
+mport os
 import random
 import string
 import logging
@@ -9,11 +9,11 @@ from datetime import datetime, timedelta
 from typing import Dict, Any
 from datetime import datetime, timedelta, timezone
 import json
+import requests
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from flask_mail import Mail, Message
 from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure, PyMongoError
 from cloudinary.uploader import upload
@@ -26,18 +26,28 @@ import bcrypt
 # Load environment variables
 load_dotenv()
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
+# Brevo API configuration
+BREVO_API_KEY = os.getenv("BREVO_API_KEY")
+BREVO_API_URL = "https://api.brevo.com/v3/smtp/email"
 
-logger = logging.getLogger("StudyBaazarApp")
+# Configure logging
+logging.basicConfig(
+    level=logging.DEBUG,
+    format='%(asctime)s %(levelname)s:%(name)s: %(message)s',
+    handlers=[
+        logging.StreamHandler(),
+        logging.FileHandler('studybaazar.log')
+    ]
+)
+logger = logging.getLogger('StudyBaazarApp')
 
 # Initialize Flask app
 app = Flask(__name__)
 
-# Enable CORS for specific origins (include your frontend ports)
+# Enable CORS for specific origins
 CORS(
     app,
-    origins=['https://study-baazar.vercel.app'],  # Include localhost for dev if needed
+    origins=['https://study-baazar.vercel.app'],
     methods=['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allow_headers=['Content-Type', 'Authorization'],
     supports_credentials=True,
@@ -82,27 +92,32 @@ carts_collection = db.carts
 wishlist_collection = db.wishlist
 orders_collection = db.orders
 
-# Flask-Mail Configuration
-app.config['MAIL_SERVER'] = 'smtp.gmail.com'
-app.config['MAIL_PORT'] = 587
-app.config['MAIL_USE_TLS'] = True
-app.config['MAIL_USERNAME'] = os.getenv('MAIL_USERNAME')
-app.config['MAIL_PASSWORD'] = os.getenv('MAIL_PASSWORD')
-app.config['MAIL_DEFAULT_SENDER'] = os.getenv('MAIL_USERNAME')
-mail = Mail(app)
-
 # JWT Configuration
 SECRET_KEY = os.getenv('SECRET_KEY', 'your-secret-key')
 
-# Utility: Send Email
-def send_email(to: str, subject: str, body: str) -> bool:
+# Utility: Send Email with Brevo
+def send_email_brevo(to: str, subject: str, body: str) -> bool:
+    headers = {
+        'accept': 'application/json',
+        'api-key': BREVO_API_KEY,
+        'content-type': 'application/json'
+    }
+    payload = {
+        'sender': {'name': 'Study Baazar', 'email': 'no-reply@studybaazar.com'},
+        'to': [{'email': to}],
+        'subject': subject,
+        'textContent': body
+    }
     try:
-        msg = Message(subject, recipients=[to], body=body)
-        mail.send(msg)
-        logger.debug(f"Email sent successfully to {to}")
-        return True
+        response = requests.post(BREVO_API_URL, headers=headers, json=payload)
+        if response.status_code in (201, 202):
+            logger.debug(f"Email sent successfully to {to}")
+            return True
+        else:
+            logger.error(f"Failed to send email to {to}: {response.text}")
+            return False
     except Exception as e:
-        logger.error(f"Failed to send email to {to}: {str(e)}")
+        logger.error(f"Brevo API error for {to}: {str(e)}")
         return False
 
 # Utility: Generate OTP
@@ -110,10 +125,7 @@ def generate_otp() -> str:
     return ''.join(random.choices(string.digits, k=6))
 
 def generate_order_id() -> str:
-    return 'ORD' + ''.join(random.choices(string.ascii_uppercase + string.digits, k=5))   
-
-
-
+    return 'ORD' + ''.join(random.choices(string.ascii_uppercase + string.digits, k=5))
 
 def authenticate_token():
     token = request.headers.get('Authorization')
@@ -159,7 +171,6 @@ def user_signup():
         logger.error(f"Email already registered: {email}")
         return jsonify({'error': 'Email already registered'}), 409
 
-    # Hash password and store as string
     hashed_password = bcrypt.hashpw(data['password'].encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
     otp = generate_otp()
     user_data = {
@@ -181,7 +192,7 @@ def user_signup():
             'created_at': datetime.utcnow(),
             'expires_at': datetime.utcnow() + timedelta(minutes=10)
         })
-        email_sent = send_email(
+        email_sent = send_email_brevo(
             email,
             'Study Baazar - OTP Verification',
             f'Your OTP for account verification is: {otp}'
@@ -224,11 +235,9 @@ def user_signin():
         logger.error(f"Email not verified for user: {data['email']}")
         return jsonify({'error': 'Email not verified'}), 403
 
-    # Handle both string and bytes passwords
     stored_password = user['password']
     if isinstance(stored_password, str):
         stored_password = stored_password.encode('utf-8')
-    # If it's already bytes, no conversion needed
 
     if not bcrypt.checkpw(data['password'].encode('utf-8'), stored_password):
         logger.error(f"Invalid password for user: {data['email']}")
@@ -324,7 +333,7 @@ def resend_otp():
         'expires_at': datetime.utcnow() + timedelta(minutes=10)
     })
 
-    email_sent = send_email(
+    email_sent = send_email_brevo(
         data['email'],
         'Study Baazar - OTP Verification',
         f'Your new OTP for account verification is: {otp}'
@@ -340,7 +349,7 @@ def resend_otp():
 @app.route('/api/test-email', methods=['GET'])
 def test_email():
     logger.debug("Test email request received")
-    success = send_email(
+    success = send_email_brevo(
         "test@example.com",
         "Test Email",
         "This is a test email from Study Baazar."
@@ -348,7 +357,7 @@ def test_email():
     logger.debug(f"Test email result: {'Success' if success else 'Failed'}")
     return jsonify({'success': success}), 200
 
-# Other Endpoints (unchanged from original)
+# Other Endpoints (unchanged)
 @app.route('/api/products', methods=['GET'])
 def get_products():
     try:
@@ -358,11 +367,11 @@ def get_products():
             return jsonify({'error': 'No token provided'}), 401
         try:
             token = auth_header.split(' ')[1]
-            jwt.decode(token, SECRET_KEY, algorithms=['HS256'])  # Validate token
+            jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
             products = products_collection.find()
             product_list = [
                 {
-                    'id': product['product_id'],  # Map to id (number)
+                    'id': product['product_id'],
                     'title': product.get('title', ''),
                     'price': product.get('price', 0),
                     'originalPrice': product.get('original_price', 0),
@@ -371,7 +380,7 @@ def get_products():
                     'image': product.get('image', ''),
                     'rating': product.get('rating', 0),
                     'condition': product.get('condition', ''),
-                    'category': product.get('category', '').lower()  # Normalize to lowercase
+                    'category': product.get('category', '').lower()
                 }
                 for product in products
             ]
@@ -409,7 +418,7 @@ def get_cart():
                     'price': product.get('price', 0),
                     'originalPrice': product.get('original_price', 0),
                     'seller': product.get('seller', ''),
-                    'sellerEmail': product.get('seller_email', ''),  # Ensure this is included
+                    'sellerEmail': product.get('seller_email', ''),
                     'college': product.get('college', ''),
                     'image': product.get('image', ''),
                     'rating': product.get('rating', 0),
@@ -431,7 +440,7 @@ def get_cart():
     except PyMongoError as e:
         logger.error(f"Database error retrieving cart: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
-# Remove from Cart (optimized with $pull)
+
 @app.route('/api/cart/<product_id>', methods=['DELETE'])
 def remove_from_cart(product_id):
     logger.debug(f"Received remove_from_cart request: product_id={product_id}, method=DELETE")
@@ -472,9 +481,6 @@ def remove_from_cart(product_id):
         logger.error(f"Database error removing from cart: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-
-
-
 @app.route('/api/categories', methods=['GET'])
 def get_categories():
     try:
@@ -490,14 +496,13 @@ def get_categories():
         logger.error(f"Database error retrieving categories: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Recent Products
 @app.route('/api/products/recent', methods=['GET'])
 def get_recent_products():
     try:
         products = products_collection.find().sort('created_at', -1).limit(10)
         product_list = [
             {
-                'id': product['product_id'],  # Map product_id to id
+                'id': product['product_id'],
                 'title': product.get('title', ''),
                 'price': product.get('price', 0),
                 'originalPrice': product.get('original_price', 0),
@@ -516,7 +521,6 @@ def get_recent_products():
         logger.error(f"Error in get_recent_products: {str(e)}")
         return jsonify({'error': 'Server error'}), 500
 
-# Recent Orders
 @app.route('/api/orders/recent', methods=['GET'])
 def get_recent_orders():
     auth_header = request.headers.get('Authorization')
@@ -542,7 +546,6 @@ def get_recent_orders():
         logger.error(f"Database error retrieving orders: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# User Activity Stats
 @app.route('/api/user/activity', methods=['GET'])
 def get_user_activity():
     auth_header = request.headers.get('Authorization')
@@ -575,7 +578,6 @@ def get_user_activity():
         logger.error(f"Database error retrieving activity stats: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Add to Cart
 @app.route('/api/cart', methods=['POST'])
 @app.route('/api/cart/<product_id>', methods=['POST'])
 def add_to_cart(product_id=None):
@@ -608,7 +610,7 @@ def add_to_cart(product_id=None):
             return jsonify({'error': 'Product not found'}), 404
         result = carts_collection.update_one(
             {'email': email, 'items.product_id': product_id},
-            {'$set': {'items.$.quantity': quantity}},  # Use $set to update exact quantity
+            {'$set': {'items.$.quantity': quantity}}
         )
         if result.matched_count:
             logger.info(f"Updated cart for user: {email}, product_id: {product_id}, quantity: {quantity}")
@@ -629,9 +631,7 @@ def add_to_cart(product_id=None):
     except PyMongoError as e:
         logger.error(f"Database error adding to cart: {str(e)}, product_id: {product_id}")
         return jsonify({'error': 'Database error'}), 500
-    
 
-# Add to Wishlist
 @app.route('/api/wishlist', methods=['GET'])
 def get_wishlist():
     logger.debug("Received get_wishlist request: method=GET")
@@ -752,8 +752,6 @@ def remove_from_wishlist(product_id):
     except PyMongoError as e:
         logger.error(f"Database error removing from wishlist: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
-    
-
 
 @app.route('/api/user/avatar', methods=['POST'])
 def upload_avatar():
@@ -775,7 +773,6 @@ def upload_avatar():
             logger.error("No file selected")
             return jsonify({'error': 'No file selected'}), 400
             
-        # Upload to Cloudinary
         upload_result = upload(
             file,
             folder="study_baazar/avatars",
@@ -784,13 +781,11 @@ def upload_avatar():
             overwrite=True
         )
         
-        # Get the secure URL
         avatar_url = upload_result.get('secure_url')
         if not avatar_url:
             logger.error("Failed to get Cloudinary URL")
             return jsonify({'error': 'Failed to upload to Cloudinary'}), 500
             
-        # Update user's avatar URL in MongoDB
         result = users_collection.update_one(
             {'email': email},
             {'$set': {'avatar': avatar_url}}
@@ -813,8 +808,6 @@ def upload_avatar():
     except Exception as e:
         logger.error(f"Cloudinary upload error: {str(e)}")
         return jsonify({'error': 'Cloudinary upload error'}), 500
-    
-
 
 @app.route('/api/user/profile', methods=['GET'])
 def get_user_profile():
@@ -842,7 +835,6 @@ def get_user_profile():
         logger.error(f"Database error retrieving profile: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Update User Profile
 @app.route('/api/user/profile', methods=['PUT'])
 def update_user_profile():
     auth_header = request.headers.get('Authorization')
@@ -875,7 +867,6 @@ def update_user_profile():
         logger.error(f"Database error updating profile: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Change Password
 @app.route('/api/user/change-password', methods=['POST'])
 def change_password():
     auth_header = request.headers.get('Authorization')
@@ -912,7 +903,6 @@ def change_password():
         logger.error(f"Database error changing password: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Fetch Purchase History
 @app.route('/api/orders', methods=['GET'])
 def get_orders():
     auth_header = request.headers.get('Authorization')
@@ -938,7 +928,6 @@ def get_orders():
         logger.error(f"Database error retrieving orders: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Fetch Profile Stats
 @app.route('/api/user/stats', methods=['GET'])
 def get_user_stats():
     auth_header = request.headers.get('Authorization')
@@ -970,47 +959,31 @@ def get_user_stats():
     except PyMongoError as e:
         logger.error(f"Database error retrieving stats: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
-    
-
 
 @app.route('/api/user/notifications', methods=['PUT'])
 def update_notifications():
-  auth_header = request.headers.get('Authorization')
-  if not auth_header or not auth_header.startswith('Bearer '):
-    return jsonify({'error': 'No token provided'}), 401
-  try:
-    token = auth_header.split(' ')[1]
-    payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
-    email = payload['email']
-    data = request.get_json() or {}
-    notifications = data.get('notifications', False)
-    result = users_collection.update_one(
-      {'email': email},
-      {'$set': {'notifications': notifications}}
-    )
-    if result.matched_count == 0:
-      return jsonify({'error': 'User not found'}), 404
-    return jsonify({'message': 'Notifications updated successfully'}), 200
-  except jwt.ExpiredSignatureError:
-    return jsonify({'error': 'Token expired'}), 401
-  except jwt.InvalidTokenError:
-    return jsonify({'error': 'Invalid token'}), 401
-  except PyMongoError as e:
-    return jsonify({'error': 'Database error'}), 500
-  
-
-
-
-
-
-
-
-
-
-#seller-----------------------------------------------------------------------------------
-
-
-
+    auth_header = request.headers.get('Authorization')
+    if not auth_header or not auth_header.startswith('Bearer '):
+        return jsonify({'error': 'No token provided'}), 401
+    try:
+        token = auth_header.split(' ')[1]
+        payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
+        email = payload['email']
+        data = request.get_json() or {}
+        notifications = data.get('notifications', False)
+        result = users_collection.update_one(
+            {'email': email},
+            {'$set': {'notifications': notifications}}
+        )
+        if result.matched_count == 0:
+            return jsonify({'error': 'User not found'}), 404
+        return jsonify({'message': 'Notifications updated successfully'}), 200
+    except jwt.ExpiredSignatureError:
+        return jsonify({'error': 'Token expired'}), 401
+    except jwt.InvalidTokenError:
+        return jsonify({'error': 'Invalid token'}), 401
+    except PyMongoError as e:
+        return jsonify({'error': 'Database error'}), 500
 
 @app.route('/api/seller/auth/signin', methods=['POST', 'OPTIONS'])
 def seller_signin():
@@ -1053,7 +1026,7 @@ def seller_signin():
     logger.info(f"Seller signed in: {email}")
     return jsonify({
         'message': 'Sign in successful',
-        'authToken': token,  # Changed from access_token to authToken
+        'authToken': token,
         'user': {
             'name': user['name'],
             'email': user['email'],
@@ -1065,7 +1038,6 @@ def seller_signin():
         }
     }), 200
 
-# Seller OTP Send Route
 @app.route('/api/seller/otp/send', methods=['POST', 'OPTIONS'])
 def seller_otp():
     if request.method == 'OPTIONS':
@@ -1092,7 +1064,7 @@ def seller_otp():
             'created_at': datetime.utcnow(),
             'expires_at': datetime.utcnow() + timedelta(minutes=10)
         })
-        email_sent = send_email(
+        email_sent = send_email_brevo(
             email,
             'Study Baazar - Seller OTP Verification',
             f'Your OTP for account verification is: {otp}'
@@ -1110,7 +1082,7 @@ def seller_otp():
     except Exception as e:
         logger.error(f"Unexpected error during OTP send: {str(e)}")
         return jsonify({'error': 'Unexpected error'}), 500
-# Seller Register Route
+
 @app.route('/api/seller/signup', methods=['POST', 'OPTIONS'])
 def seller_register():
     if request.method == 'OPTIONS':
@@ -1118,7 +1090,6 @@ def seller_register():
 
     logger.debug("Seller registration request received")
 
-    # Expect multipart/form-data as per frontend
     required_fields = ['name', 'email', 'phone', 'college', 'course', 'yearOfStudy', 'password', 'otp']
     form_data = request.form
     if not all(field in form_data for field in required_fields):
@@ -1139,7 +1110,6 @@ def seller_register():
     yearOfStudy = form_data['yearOfStudy']
     description = form_data.get('description', '')
 
-    # Verify OTP
     otp_record = otp_collection.find_one({
         'email': email,
         'otp': otp,
@@ -1149,12 +1119,10 @@ def seller_register():
         logger.error(f"Invalid or expired OTP for seller: {email}")
         return jsonify({'error': 'Invalid or expired OTP'}), 400
 
-    # Check if email is already registered
     if users_collection.find_one({'email': email, 'role': 'seller'}):
         logger.error(f"Email already registered as seller: {email}")
         return jsonify({'error': 'Email already registered'}), 409
 
-    # Handle student ID image upload
     file = request.files['studentIdImage']
     filename = secure_filename(file.filename)
     allowed_extensions = {'png', 'jpg', 'jpeg'}
@@ -1163,14 +1131,11 @@ def seller_register():
         return jsonify({'error': 'Invalid image file type'}), 400
 
     try:
-        # Upload to Cloudinary
         upload_result = upload(file, folder='student_ids', resource_type='image')
         student_id_url = upload_result['secure_url']
 
-        # Hash password
         hashed_password = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
-        # Insert seller data
         user_data = {
             'name': name,
             'email': email,
@@ -1187,10 +1152,8 @@ def seller_register():
         }
         users_collection.insert_one(user_data)
 
-        # Clean up OTP
         otp_collection.delete_one({'email': email})
 
-        # Generate JWT token matching user signin
         token = jwt.encode({
             'email': email,
             'exp': datetime.utcnow() + timedelta(hours=24)
@@ -1217,24 +1180,6 @@ def seller_register():
         logger.error(f"Unexpected error during seller registration: {str(e)}")
         return jsonify({'error': 'Unexpected error'}), 500
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#---------------------------------------------------
-
-
 @app.route('/api/seller/stats', methods=['GET'])
 def get_seller_stats():
     logger.debug("Received get_seller_stats request: method=GET")
@@ -1252,11 +1197,9 @@ def get_seller_stats():
             logger.error(f"Seller not found: {email}")
             return jsonify({'error': 'Seller not found'}), 404
 
-        # Calculate stats
         total_products = products_collection.count_documents({'seller_email': email})
         total_orders = orders_collection.count_documents({'seller_email': email})
         total_earnings = sum(order.get('amount', 0) for order in orders_collection.find({'seller_email': email}))
-        # Calculate average rating (assuming products have a rating field)
         pipeline = [
             {'$match': {'seller_email': email, 'rating': {'$exists': True}}},
             {'$group': {'_id': None, 'avg_rating': {'$avg': '$rating'}}}
@@ -1264,7 +1207,6 @@ def get_seller_stats():
         avg_rating_result = list(products_collection.aggregate(pipeline))
         avg_rating = round(avg_rating_result[0]['avg_rating'], 1) if avg_rating_result and avg_rating_result[0]['avg_rating'] else 0.0
 
-        # Calculate weekly changes (example logic, adjust as needed)
         week_ago = datetime.now(timezone.utc) - timedelta(days=7)
         new_products = products_collection.count_documents({
             'seller_email': email,
@@ -1306,7 +1248,7 @@ def get_seller_stats():
             {
                 'title': 'Average Rating',
                 'value': str(avg_rating),
-                'change': '+0.2 this month',  # Placeholder, implement actual logic if needed
+                'change': '+0.2 this month',
                 'icon': 'Star',
                 'color': 'text-accent'
             }
@@ -1321,7 +1263,6 @@ def get_seller_stats():
         logger.error(f"Database error retrieving seller stats: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Get Recent Products
 @app.route('/api/seller/products/recent', methods=['GET'])
 def get_seller_recent_products():
     logger.debug("Received get_seller_recent_products request: method=GET")
@@ -1367,7 +1308,6 @@ def get_seller_recent_products():
         logger.error(f"Database error retrieving recent products: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Get Recent Orders
 @app.route('/api/seller/orders/recent', methods=['GET'])
 def get_seller_recent_orders():
     logger.debug("Received get_seller_recent_orders request: method=GET")
@@ -1410,7 +1350,6 @@ def get_seller_recent_orders():
         logger.error(f"Database error retrieving recent orders: {str(e)}")
         return jsonify({'error': 'Database error'}), 500
 
-# Add New Product
 @app.route('/api/seller/products', methods=['POST'])
 def add_seller_product():
     logger.debug("Received add_seller_product request: method=POST")
@@ -1441,7 +1380,6 @@ def add_seller_product():
         category = form_data['category']
         description = form_data.get('description', '')
 
-        # Validate file
         file = request.files['image']
         filename = secure_filename(file.filename)
         allowed_extensions = {'png', 'jpg', 'jpeg'}
@@ -1449,14 +1387,12 @@ def add_seller_product():
             logger.error(f"Invalid file type for product image: {filename}")
             return jsonify({'error': 'Invalid image file type'}), 400
 
-        # Upload image to Cloudinary
         upload_result = upload(file, folder='study_baazar/products', resource_type='image')
         image_url = upload_result.get('secure_url')
         if not image_url:
             logger.error("Failed to upload image to Cloudinary")
             return jsonify({'error': 'Failed to upload image'}), 500
 
-        # Generate unique product_id
         product_id = random.randint(1000, 999999)
         while products_collection.find_one({'product_id': product_id}):
             product_id = random.randint(1000, 999999)
@@ -1509,7 +1445,6 @@ def add_seller_product():
         logger.error(f"Unexpected error adding product: {str(e)}")
         return jsonify({'error': 'Unexpected error'}), 500
 
-# Edit Product
 @app.route('/api/seller/products/<int:product_id>', methods=['PUT'])
 def edit_seller_product(product_id):
     logger.debug(f"Received edit_seller_product request: product_id={product_id}, method=PUT")
@@ -1580,16 +1515,39 @@ def edit_seller_product(product_id):
         logger.error(f"Unexpected error updating product: {str(e)}")
         return jsonify({'error': 'Unexpected error'}), 500
 
-# Delete Product
 @app.route('/api/seller/products/<int:product_id>', methods=['DELETE'])
 def delete_seller_product(product_id):
     logger.debug(f"Received delete_seller_product request: product_id={product_id}, method=DELETE")
     auth_header = request.headers.get('Authorization')
     if not auth_header or not auth_header.startswith('Bearer '):
         logger.error("No token provided for deleting product")
-        return
+        return jsonify({'error': 'No token provided'}), 401
 
+    try:
+        token = auth_header.split(' ')[1]
+        payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
+        email = payload['email']
+        user = users_collection.find_one({'email': email, 'role': 'seller'})
+        if not user:
+            logger.error(f"Seller not found: {email}")
+            return jsonify({'error': 'Seller not found'}), 404
 
+        result = products_collection.delete_one({'product_id': product_id, 'seller_email': email})
+        if result.deleted_count == 0:
+            logger.error(f"Product not found or not owned by seller: {product_id}, {email}")
+            return jsonify({'error': 'Product not found or unauthorized'}), 404
+
+        logger.info(f"Product deleted by seller: {email}, product_id: {product_id}")
+        return jsonify({'message': 'Product deleted successfully'}), 200
+    except jwt.ExpiredSignatureError:
+        logger.error("Token expired")
+        return jsonify({'error': 'Token expired'}), 401
+    except jwt.InvalidTokenError:
+        logger.error("Invalid token")
+        return jsonify({'error': 'Invalid token'}), 401
+    except PyMongoError as e:
+        logger.error(f"Database error deleting product: {str(e)}")
+        return jsonify({'error': 'Database error'}), 500
 
 @app.route('/api/seller/orders', methods=['GET', 'OPTIONS'])
 def get_seller_orders():
@@ -1615,7 +1573,6 @@ def get_seller_orders():
             logger.error(f"Seller not found: {email}")
             return jsonify({'error': 'Seller not found'}), 404
 
-        # Fetch all orders where seller_email matches the user's email
         orders = list(orders_collection.find({'seller_email': email}))
         formatted_orders = [{
             'id': str(order['_id']),
@@ -1640,10 +1597,6 @@ def get_seller_orders():
     except Exception as e:
         logger.error(f"Unexpected error: {str(e)}")
         return jsonify({'error': 'An unexpected error occurred'}), 500
-
-
-
-
 
 @app.route('/api/seller/products', methods=['GET', 'POST', 'OPTIONS'])
 def products():
@@ -1702,7 +1655,6 @@ def products():
                 delivery_campuses = request.form.get('deliveryCampuses', '[]')
                 delivery_campuses = json.loads(delivery_campuses) if delivery_campuses else []
 
-                # Input validation
                 if price < 0 or original_price < 0:
                     logger.error("Invalid price values")
                     return jsonify({'error': 'Price and original price must be non-negative'}), 400
@@ -1713,11 +1665,9 @@ def products():
                     logger.error(f"Invalid category: {category}")
                     return jsonify({'error': 'Invalid category'}), 400
 
-                # Upload image to Cloudinary
                 upload_result = upload(image_file, resource_type='image')
                 image_url = upload_result.get('secure_url')
 
-                # Generate unique product_id
                 while True:
                     product_id = random.randint(1, 999999)
                     if not products_collection.find_one({'product_id': product_id}):
@@ -1733,7 +1683,7 @@ def products():
                     'image': image_url,
                     'seller': user['name'],
                     'college': user['college'],
-                    'seller_email': email,  # ✅ Now added
+                    'seller_email': email,
                     'delivery_campuses': delivery_campuses,
                     'created_at': datetime.utcnow()
                 }
@@ -1924,6 +1874,7 @@ if __name__ == '__main__':
     import os
     port = int(os.environ.get("PORT", 10000))  # ✅ pick PORT from env if available
     app.run(host='0.0.0.0', port=port, debug=False)
+
 
 
 
